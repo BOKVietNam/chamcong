@@ -92,7 +92,7 @@
     <button class="btn-blue" id="lgBtn" onclick="login()">Tiếp tục</button>
     <div id="lgMsg" style="margin-top:10px"></div>
     <p style="text-align:center;margin:14px 0 0"><a href="#" onclick="apOpen();return false" style="color:#1a73e8">🔑 Người duyệt đơn (Trưởng VP / Ban Giám Đốc)</a></p>
-    <p class="muted" style="text-align:center;margin:10px 0 0;font-size:11px">Bản app: 4.2 (cài trên điện thoại)</p>
+    <p class="muted" style="text-align:center;margin:10px 0 0;font-size:11px">Bản app: 4.3 (cài trên điện thoại)</p>
   </div>
 
   <!-- XÁC NHẬN BẰNG MÃ EMAIL (người duyệt mỗi lần mở app / nhân viên lần đầu trên điện thoại) -->
@@ -112,7 +112,7 @@
     </div>
     <div id="otpMsg" style="margin-top:10px"></div>
     <button class="btn-light" style="margin-top:10px;width:100%" onclick="otpBack()">← Quay lại</button>
-    <p class="muted" style="text-align:center;margin:10px 0 0;font-size:11px">Bản app: 4.2 (cài trên điện thoại)</p>
+    <p class="muted" style="text-align:center;margin:10px 0 0;font-size:11px">Bản app: 4.3 (cài trên điện thoại)</p>
   </div>
 
   <!-- NGƯỜI DUYỆT: danh sách đơn chờ duyệt -->
@@ -373,7 +373,20 @@ function login(auto) {
   if (!ten) { if (auto) showLogin(); else $('lgMsg').innerHTML = '<div class="msg err">Vui lòng chọn tên của bạn.</div>'; return; }
   $('lgBtn').disabled = true;
   $('lgMsg').innerHTML = '<p class="muted">Đang tải...</p>';
+  // Mở app lại: hiện ngay số liệu lần trước (lưu trên máy), tải số liệu mới trong nền
+  var fast = false;
+  if (auto && !QR.k) {
+    var c = cachedState(ten);
+    if (c) {
+      fast = true;
+      S.ten = c.ten; S.qr = null;
+      $('login').classList.add('hide'); $('app').classList.remove('hide');
+      render(c);
+      tab('menu');
+    }
+  }
   call('apiLogin', ID(ten), QR.vp, QR.k).then(function (st) {
+    if (fast) { S.ten = st.ten; if (!S.qr) S.qr = st.qr; render(st); return; }
     S.ten = st.ten; S.qr = st.qr;
     store('cc_ten', st.ten);
     if (!auto && $('lgVpSel').value) store('cc_vp', $('lgVpSel').value);
@@ -382,18 +395,35 @@ function login(auto) {
     tab('menu');               // luôn hiện màn hình chọn việc trước
   }).catch(function (e) {
     if (needOtp(e)) { otpOpen('nv', ten); return; }
-    store('cc_ten', null);
+    if (fast && /kết nối/.test(String(e))) { show(e, 'err'); return; }   // mất mạng: vẫn giữ màn hình, báo lỗi
+    store('cc_ten', null); store('cc_st', null);
     showLogin();
     $('lgMsg').innerHTML = '<div class="msg err">' + esc(e) + '</div>';
   }).then(function () { $('lgBtn').disabled = false; });
+}
+function todayVN() {
+  var d = new Date(Date.now() + (420 + new Date().getTimezoneOffset()) * 60000);
+  return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+}
+// Số liệu lần trước của chính người này, cùng ngày hôm nay
+function cachedState(ten) {
+  try {
+    var c = JSON.parse(load('cc_st') || 'null');
+    if (c && c.ten && c.ten === ten && c.todayKey === todayVN()) return c;
+  } catch (e) {}
+  return null;
 }
 var NAMES = null;   // {offices:[{code,name}], names:[{ten, vp}]}
 function showLogin() {
   hideAll();
   $('login').classList.remove('hide');
-  if (NAMES) { fillOffices(); return; }
-  call('apiNames').then(function (d) { NAMES = d; fillOffices(); })
-    .catch(function (e) { $('lgMsg').innerHTML = '<div class="msg err">' + esc(e) + '</div>'; });
+  if (!NAMES) { try { NAMES = JSON.parse(load('cc_names') || 'null'); } catch (e) { NAMES = null; } }
+  if (NAMES) fillOffices();                    // hiện ngay danh sách đã lưu, cập nhật lại trong nền
+  call('apiNames').then(function (d) {
+    var changed = JSON.stringify(d) !== JSON.stringify(NAMES);
+    NAMES = d; store('cc_names', JSON.stringify(d));
+    if (changed) { var v = $('lgVpSel').value, t = $('lgTen').value; fillOffices(); if (v) { $('lgVpSel').value = v; fillNames(); $('lgTen').value = t; } }
+  }).catch(function (e) { if (!NAMES) $('lgMsg').innerHTML = '<div class="msg err">' + esc(e) + '</div>'; });
 }
 // Ô chọn văn phòng: quét QR văn phòng nào thì chọn sẵn văn phòng đó
 function fillOffices() {
@@ -422,7 +452,7 @@ function fillNames() {
   }).join('');
 }
 function logout() {
-  store('cc_ten', null); store('cc_tok', null);
+  store('cc_ten', null); store('cc_tok', null); store('cc_st', null);
   $('lgMsg').innerHTML = '';
   showLogin();
 }
@@ -430,6 +460,7 @@ function logout() {
 /* ---------- Hiển thị ---------- */
 function render(st) {
   S.st = st;
+  try { store('cc_st', JSON.stringify(st)); } catch (e) {}
   $('uTen').textContent = st.ten;
   $('uInfo').textContent = [st.chucVu, st.vpChinh].filter(Boolean).join(' · ');
   $('todayDisp').textContent = st.todayDisp;
