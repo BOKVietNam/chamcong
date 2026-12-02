@@ -50,6 +50,9 @@
   .msg { padding: 12px; border-radius: 10px; margin-bottom: 12px; font-size: 15px; line-height: 1.4; }
   .ok { background: #dcfce7; color: #166534; }
   .warn { background: #fef3c7; color: #92400e; }
+  .bs-alert { display: flex; align-items: center; gap: 10px; background: #fff7ed; border: 2px solid #ea580c; color: #9a3412; border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; font-size: 15px; font-weight: 600; line-height: 1.35; }
+  .bs-alert span { flex: 1; }
+  .bs-alert button { flex: 0 0 auto; width: auto; background: #ea580c; color: #fff; padding: 9px 12px; font-size: 14px; white-space: nowrap; }
   .err { background: #fee2e2; color: #991b1b; }
   .kv { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px dashed #e5e7eb; font-size: 15px; }
   .kv span:last-child { text-align: right; }
@@ -92,7 +95,7 @@
     <button class="btn-blue" id="lgBtn" onclick="login()">Tiếp tục</button>
     <div id="lgMsg" style="margin-top:10px"></div>
     <p style="text-align:center;margin:14px 0 0"><a href="#" onclick="apOpen();return false" style="color:#1a73e8">🔑 Người duyệt đơn (Trưởng VP / Ban Giám Đốc)</a></p>
-    <p class="muted" style="text-align:center;margin:10px 0 0;font-size:11px">Bản app: 4.3 (cài trên điện thoại)</p>
+    <p class="muted" style="text-align:center;margin:10px 0 0;font-size:11px">Bản app: 4.4 (cài trên điện thoại)</p>
   </div>
 
   <!-- XÁC NHẬN BẰNG MÃ EMAIL (người duyệt mỗi lần mở app / nhân viên lần đầu trên điện thoại) -->
@@ -112,7 +115,7 @@
     </div>
     <div id="otpMsg" style="margin-top:10px"></div>
     <button class="btn-light" style="margin-top:10px;width:100%" onclick="otpBack()">← Quay lại</button>
-    <p class="muted" style="text-align:center;margin:10px 0 0;font-size:11px">Bản app: 4.3 (cài trên điện thoại)</p>
+    <p class="muted" style="text-align:center;margin:10px 0 0;font-size:11px">Bản app: 4.4 (cài trên điện thoại)</p>
   </div>
 
   <!-- NGƯỜI DUYỆT: danh sách đơn chờ duyệt -->
@@ -139,6 +142,8 @@
     </div>
 
     <div id="msg"></div>
+    <!-- Nhắc quên chấm công chưa bổ sung (ngày hôm sau vẫn hiện, tới khi bổ sung / giải trình / quá hạn) -->
+    <div id="bsAlert" class="bs-alert hide"></div>
 
     <!-- MÀN HÌNH CHỌN VIỆC (hiện đầu tiên sau khi quét QR) -->
     <div id="t-menu">
@@ -257,8 +262,9 @@
       <div class="card">
         <h3>Bổ sung công (quên chấm công)</h3>
         <p class="muted" id="bsRule"></p>
+        <div class="msg warn hide" id="bsFor" style="margin:0 0 8px"></div>
         <div class="row">
-          <div><label>Ngày</label><input type="date" id="bsNgay"></div>
+          <div><label>Ngày</label><input type="date" id="bsNgay" onchange="$('bsFor').classList.add('hide')"></div>
           <div><label>Giờ</label><input type="time" id="bsGio"></div>
         </div>
         <label>Loại</label>
@@ -523,6 +529,7 @@ function render(st) {
       '<div class="muted">' + esc(b.lyDo) + (b.note ? '<br>Quản lý: ' + esc(b.note) : '') + '</div></div>';
   }).join('') : '<p class="muted">Chưa có đơn nào.</p>';
   if (!$('otNgay').value) { $('otNgay').value = st.todayKey; $('bsNgay').value = st.todayKey; }
+  renderBsAlert();
 
   // Nghỉ phép
   if (!$('npBuoi').options.length) {
@@ -571,8 +578,10 @@ function tab(t) {
   $('tabBar').classList.toggle('hide', t === 'menu');
   document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-t') === t); });
   show('');
+  renderBsAlert(t);
   if (t === 'ls' && !$('lsTable').innerHTML) loadHistory();
   if (t === 'home') warmGps();
+  if (t === 'bs') bsPrefill();                 // mở mục Bổ sung công → điền sẵn ngày quên gấp nhất (nếu có)
   window.scrollTo(0, 0);
 }
 
@@ -771,10 +780,40 @@ function sendOT() {
 }
 
 /* ---------- Bổ sung công ---------- */
+// Ô cam nhắc quên chấm công: "Bạn có N ngày quên chấm công chưa bổ sung · [Bổ sung ngay]"
+var CUR_TAB = 'menu';
+function renderBsAlert(t) {
+  if (t) CUR_TAB = t;
+  var st = S.st || {}, need = st.bsNeed || [], el = $('bsAlert');
+  if (!el) return;
+  if (!need.length || CUR_TAB === 'bs') { el.classList.add('hide'); el.innerHTML = ''; return; }
+  var het = st.bsLeft === 0;
+  el.innerHTML = '<span>⚠️ Bạn có ' + need.length + ' ngày quên chấm công chưa bổ sung' +
+    (het ? ' · đã hết lượt bổ sung tháng này' : '') + '</span>' +
+    (het ? '<button onclick="tab(\'gt\')">✍️ Giải trình</button>' : '<button onclick="bsFill()">🕘 Bổ sung ngay</button>');
+  el.classList.remove('hide');
+}
+// Mở form Bổ sung công, điền sẵn ngày gấp nhất
+function bsFill() {
+  tab('bs');
+  bsPrefill();
+  try { $('bsGio').focus(); } catch (e) {}
+}
+function bsPrefill() {
+  var need = (S.st && S.st.bsNeed) || [];
+  var d = need[0];
+  if (!d) { $('bsFor').classList.add('hide'); return; }
+  $('bsNgay').value = d.dk;
+  $('bsLoai').value = d.loai;
+  $('bsGio').value = '';
+  $('bsFor').innerHTML = '🕘 <b>' + esc(d.thu + ' ' + d.ngay) + '</b>: quên <b>' + esc(d.loai.toLowerCase()) + '</b> – hạn bổ sung đến ' + esc(d.han) +
+    '<br>Nhập ' + esc(d.loai.toLowerCase()) + ' thực tế và lý do rồi bấm Gửi.' + (need.length > 1 ? '<br><span class="muted">Còn ' + (need.length - 1) + ' ngày nữa, gửi xong sẽ tự chuyển sang.</span>' : '');
+  $('bsFor').classList.remove('hide');
+}
 function sendBS() {
   $('bsBtn').disabled = true;
   call('apiSupplement', ID(), $('bsNgay').value, $('bsGio').value, $('bsLoai').value, S.st.vpChinh, $('bsLyDo').value)
-    .then(function (st) { render(st); $('bsLyDo').value = ''; show(st.notice, 'ok'); })
+    .then(function (st) { render(st); $('bsLyDo').value = ''; show(st.notice, 'ok'); bsPrefill(); })   // còn ngày quên → tự chuyển sang ngày tiếp theo
     .catch(function (e) { show(e, 'err'); })
     .then(function () { $('bsBtn').disabled = false; });
 }
